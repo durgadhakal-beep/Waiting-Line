@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jadibuti → Koteshwor delay models</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--card:#f4f4f2;--bd:#d8d8d4;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#17181a;--fg:#ececec;--mut:#9a9a9a;--card:#222426;--bd:#3a3c3f;color-scheme:dark}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,sans-serif;max-width:1000px;margin-inline:auto}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:18px 0 6px}
+.note{color:var(--mut);font-size:12.5px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px;margin:10px 0}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:12.5px}
+th,td{border-bottom:1px solid var(--bd);padding:4px 6px;text-align:right;white-space:nowrap}th:first-child,td:first-child{text-align:left}
+input[type=number]{width:70px;background:var(--bg);color:var(--fg);border:1px solid var(--bd);border-radius:5px;padding:3px}
+label{margin-right:12px;display:inline-block;margin-bottom:4px}
+.chartbox{position:relative;height:380px}
+</style></head><body>
+<h1>Jadibuti Bridge → Koteshwor: PCU-free delay models</h1>
+<div class="note">Segment on Araniko Highway. Volumes are raw vehicle counts (no PCU conversion); capacity is an empirical mixed-traffic veh/h. <b>All defaults are placeholders, not measured data</b> — replace them with your Google travel times and counts.</div>
+
+<div class="card"><b>Segment inputs</b><br>
+<label>Length (km) <input id="L" type="number" value="1.5" step="0.1"></label>
+<label>Free-flow speed (km/h) <input id="ffs" type="number" value="40"></label>
+<label>Capacity C (veh/h, raw) <input id="C" type="number" value="4200"></label>
+<label>Cycle (s) <input id="cyc" type="number" value="120"></label>
+<label>g/C <input id="gc" type="number" value="0.45" step="0.05"></label>
+</div>
+
+<div class="card scroll"><b>Periods (edit observed Google time and volume)</b>
+<table id="per"><thead><tr><th>Period</th><th>Time</th><th>Volume (veh/h)</th><th>Google time (min)</th><th>v/C</th><th>Observed delay (min)</th></tr></thead><tbody></tbody></table></div>
+
+<div class="card scroll"><b>Model parameters (editable; check against the source paper)</b><br>
+<label>BPR α <input id="a1" type="number" value="0.15" step="0.01"></label><label>β <input id="b1" type="number" value="4"></label>
+<label>BPR-2023* α <input id="a2" type="number" value="0.56" step="0.01"></label><label>β <input id="b2" type="number" value="3.6" step="0.1"></label><br>
+<label>IndoHCM k <input id="kI" type="number" value="0.6" step="0.05"></label><label>hetero. factor <input id="hI" type="number" value="1.15" step="0.05"></label>
+<label>Akçelik J<sub>A</sub> <input id="ja" type="number" value="0.1" step="0.01"></label><br>
+<label>Nepali regression* a <input id="a3" type="number" value="0.62" step="0.01"></label><label>b <input id="b3" type="number" value="2.3" step="0.1"></label>
+<label>New model h <input id="h4" type="number" value="0.5" step="0.05"></label><label>ε <input id="e4" type="number" value="0.05" step="0.01"></label>
+<div class="note">* I could not verify the exact BPR-2023 or the Nepali regression coefficients. These are stand-in forms; enter the published values.</div></div>
+
+<h2>Sensitivity graph (calibrated delay vs. v/C)</h2>
+<div class="chartbox card"><canvas id="ch"></canvas></div>
+<div class="card">Navigate: v/C = <b id="xv">0.90</b> <input id="xs" type="range" min="0.3" max="1.3" step="0.01" value="0.9" style="width:60%;vertical-align:middle"> <span class="note">hover the chart or drag the slider</span>
+<div class="scroll"><table id="rd"></table></div></div>
+
+<h2>Calibration results</h2>
+<div class="card scroll"><table id="res"></table>
+<div class="note">Each model’s raw delay is scaled by one factor k (least squares across the four periods) so it matches the observed delays. k far from 1 means the formula’s native form fits this corridor poorly. Webster/HCM/IndoHCM/Akçelik describe signal or node delay only, so they need large k.</div></div>
+
+<script>
+const names=["BPR","BPR-2023*","Webster","HCM","IndoHCM","Akçelik","Nepali regr.*","New (Kingman-type)"];
+const cols=["#e6194b","#f58231","#3cb44b","#4363d8","#911eb4","#008080","#9a6324","#111111"];
+const per=[["Morning peak","09:00",3900,7.8],["Day","13:00",2500,4.0],["Evening","16:00",3100,5.3],["Evening peak (office)","17:30",4200,10.5]];
+const $=id=>document.getElementById(id), v=id=>parseFloat($(id).value);
+$("per").tBodies[0].innerHTML=per.map((p,i)=>`<tr><td>${p[0]}</td><td>${p[1]}</td><td><input type=number id=V${i} value=${p[2]}></td><td><input type=number id=T${i} value=${p[3]} step=0.1></td><td id=X${i}></td><td id=D${i}></td></tr>`).join("");
+let chart,k=[],P;
+function raw(m,X){const t0=P.t0,C=P.C,c=P.cyc,g=P.gc,Xc=Math.min(X,0.98);
+ switch(m){
+ case 0:return t0*v("a1")*Math.pow(X,v("b1"));
+ case 1:return t0*v("a2")*Math.pow(X,v("b2"));
+ case 2:{const q=Xc*C/3600;const d=c*(1-g)**2/(2*(1-g*Xc))+Xc*Xc/(2*q*(1-Xc))-0.65*Math.cbrt(c/(q*q))*Math.pow(Xc,2+5*g);return Math.max(d,0)/60}
+ case 3:{const d1=0.5*c*(1-g)**2/(1-Math.min(1,X)*g);const d2=900*0.25*((X-1)+Math.sqrt((X-1)**2+8*0.5*1*X/(C*0.25)));return(d1+d2)/60}
+ case 4:{const d1=v("hI")*0.5*c*(1-g)**2/(1-Math.min(1,X)*g);const kk=v("kI");const d2=900*0.25*((X-1)+Math.sqrt((X-1)**2+8*kk*X/(C*0.25)));return(d1+d2)/60}
+ case 5:{const T=0.25;return 0.25*T*((X-1)+Math.sqrt((X-1)**2+8*v("ja")*X/(C*T)))*60}
+ case 6:return t0*v("a3")*Math.pow(X,v("b3"));
+ case 7:return t0*v("h4")*X/(1-Math.min(X,0.97)+v("e4"));}}
+function cal(m,X){return k[m]*raw(m,X)}
+function update(){
+ P={t0:v("L")/v("ffs")*60,C:v("C"),cyc:v("cyc"),gc:v("gc")};
+ const obs=[];per.forEach((p,i)=>{const X=v("V"+i)/P.C;$("X"+i).textContent=X.toFixed(2);const d=Math.max(v("T"+i)-P.t0,0);$("D"+i).textContent=d.toFixed(2);obs.push({X,d})});
+ k=names.map((_,m)=>{let n=0,s=0;obs.forEach(o=>{const r=raw(m,o.X);n+=o.d*r;s+=r*r});return s>0?n/s:0});
+ const xs=[];for(let x=0.3;x<=1.3001;x+=0.02)xs.push(+x.toFixed(2));
+ const ds=names.map((n,m)=>({label:n,data:xs.map(x=>({x,y:cal(m,x)})),borderColor:cols[m],backgroundColor:cols[m],borderWidth:1.8,pointRadius:2,pointHoverRadius:6,tension:.25}));
+ ds.push({label:"Observed (Google)",type:"scatter",data:obs.map(o=>({x:o.X,y:o.d})),backgroundColor:"#d4a000",borderColor:"#000",pointRadius:8,pointStyle:"rectRot"});
+ const cfg={type:"line",data:{datasets:ds},options:{responsive:true,maintainAspectRatio:false,parsing:false,interaction:{mode:"nearest",axis:"x",intersect:false},
+  scales:{x:{type:"linear",min:0.3,max:1.3,title:{display:true,text:"v/C (raw vehicles / capacity)"}},y:{beginAtZero:true,title:{display:true,text:"Delay (min)"}}},
+  plugins:{legend:{position:"bottom"},tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${c.parsed.y.toFixed(2)} min`}}},
+  onHover:(e,a)=>{if(a.length){$("xs").value=a[0].element.$context.parsed.x;readout()}}}};
+ if(chart)chart.destroy();chart=new Chart($("ch"),cfg);
+ let h="<tr><th>Model</th><th>k</th><th>RMSE (min)</th>"+per.map(p=>`<th>${p[0]}</th>`).join("")+"</tr>";
+ h+=`<tr><td>Observed delay</td><td>–</td><td>–</td>${obs.map(o=>`<td>${o.d.toFixed(2)}</td>`).join("")}</tr>`;
+ names.forEach((n,m)=>{const e=obs.map(o=>cal(m,o.X)-o.d);const r=Math.sqrt(e.reduce((a,b)=>a+b*b,0)/e.length);h+=`<tr><td style="color:${cols[m]}">${n}</td><td>${k[m].toFixed(2)}</td><td>${r.toFixed(2)}</td>${obs.map(o=>`<td>${cal(m,o.X).toFixed(2)}</td>`).join("")}</tr>`});
+ $("res").innerHTML=h;readout();}
+function readout(){const X=v("xs");$("xv").textContent=X.toFixed(2);
+ $("rd").innerHTML="<tr><th>Model</th><th>Raw delay (min)</th><th>Calibrated (min)</th><th>Total travel time (min)</th></tr>"+names.map((n,m)=>`<tr><td style="color:${cols[m]}">${n}</td><td>${raw(m,X).toFixed(2)}</td><td>${cal(m,X).toFixed(2)}</td><td>${(P.t0+cal(m,X)).toFixed(2)}</td></tr>`).join("");}
+document.querySelectorAll("input[type=number]").forEach(i=>i.addEventListener("input",update));
+$("xs").addEventListener("input",readout);update();
+</script></body></html>
